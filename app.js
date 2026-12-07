@@ -36,6 +36,14 @@ const money = (v, cents) => { const n = Math.round((+v || 0) * 100) / 100, neg =
   const show = cents || a % 1 ? a.toLocaleString('en-AU', {minimumFractionDigits:2, maximumFractionDigits:2}) : a.toLocaleString('en-AU');
   return (neg ? '−$' : '$') + show; };
 const num = v => +v || 0;
+const MON = m => F.MONTHS[+m.slice(5,7) - 1].slice(0,3);
+const monthsOf = a => { if(Array.isArray(a.months) && a.months.length) return a.months.slice().sort(); const f = a.month || (a.date || '').slice(0,7), t = a.monthTo || f, out = []; if(!f) return out;
+  let [y, m] = f.split('-').map(Number); for(let k = 0; k < 36; k++){ const id = y + '-' + String(m).padStart(2,'0'); out.push(id); if(id >= t) break; m++; if(m > 12){ m = 1; y++; } } return out; };
+const nextM = m => { let [y, k] = m.split('-').map(Number); k++; if(k > 12){ k = 1; y++; } return y + '-' + String(k).padStart(2,'0'); };
+const periodText = a => { const ms = monthsOf(a); if(!ms.length) return nice(a.date); const f = ms[0], t = ms[ms.length-1];
+  if(ms.some((m, i) => i && nextM(ms[i-1]) !== m)) return ms.map(MON).join(', ');
+  return f === t ? MON(f) + (f.slice(0,4) !== actualYear ? ' ' + f.slice(0,4) : '') : MON(f) + '–' + MON(t) + (t.slice(0,4) !== actualYear ? ' ' + t.slice(0,4) : ''); };
+const actYear = a => { const ms = monthsOf(a); return (ms.length ? ms[ms.length-1] : a.date || '').slice(0,4); };
 const r2 = v => Math.round(v * 100) / 100;
 
 /* ---------- State ---------- */
@@ -128,7 +136,8 @@ function checksHTML(){
     <div class="loan"><b>🏡 Home loan</b>
       <span class="s">Minimum ${l.min ? money(l.min, 1) + ' a ' + (l.freq === 'monthly' ? 'month' : l.freq === 'weekly' ? 'week' : 'fortnight') : 'not set'}${l.balance ? ` · ${money(l.balance, 1)} left at ${l.rate}% · ${l.years} yrs ${l.months} mths to go` : ''}</span>
       <button class="link" type="button" data-loan="1">Update loan details</button>
-      ${wi ? `<p class="idea">💡 ${esc(wi)}</p>` : ''}</div></div>`;
+      ${wi ? (META().ideaHideUntil && META().ideaHideUntil > TODAY() ? `<p class="s" style="margin-top:8px">💡 Pay-off idea hidden until ${nice(META().ideaHideUntil)} · <button class="link" type="button" data-showidea="1">Show it</button></p>`
+        : `<div class="idea"><p style="margin:0">💡 ${esc(wi)}</p><p class="s" style="margin:6px 0 0">Hide this for: <button class="link" type="button" data-hideidea="1">a month</button> · <button class="link" type="button" data-hideidea="6">6 months</button> · <button class="link" type="button" data-hideidea="12">a year</button></p></div>`) : ''}</div></div>`;
 }
 function lineRow(l, p, done){
   const amt = num(l[p]), k = p + ':' + l.id, on = !!done[k], gid = p === 'N' ? l.goalN : l.goalT, g = gid && D.goals.find(x => x.id === gid);
@@ -227,13 +236,14 @@ function billSheet(id){
     <div class="two"><div>${field('ba', 'Amount ($)', b.amount, 'number')}</div><div>${select('bf', 'How often', b.freq, FREQS.map(f => [f[0], f[1]]))}</div></div>
     <p class="note" id="bper"></p>
     ${field('bd', 'Next due date (optional)', b.due || '', 'date')}${field('bnote', 'Note (optional)', b.note || '')}
-    <label class="chkl"><input type="checkbox" id="bt" ${b.track ? 'checked' : ''}> Track actual bills (like electricity)</label>
+    <label class="chkl"><input type="checkbox" id="bt" ${b.track ? 'checked' : ''}> Track actual bills (like electricity or the vet)</label>
+    <label class="chkl"><input type="checkbox" id="bu" ${b.usage ? 'checked' : ''}> It’s a usage bill: estimate the year from the months paid so far</label>
     <label class="chkl"><input type="checkbox" id="bp" ${b.pot ? 'checked' : ''}> Spending pot: log each booking (like massages)</label>
     <div class="row gap"><button class="btn" type="button" id="bSave">Save</button>${id !== 'new' ? '<button class="btn line" type="button" id="bDel">Delete</button>' : ''}</div>`, body => {
     const g = k => body.querySelector('#' + k), upd = () => g('bper').textContent = num(g('ba').value) ? `That’s ${money(num(g('ba').value) * perYear(g('bf').value) / 26, 1)} a fortnight, ${money(num(g('ba').value) * perYear(g('bf').value), 1)} a year.` : '';
     g('ba').oninput = upd; g('bf').onchange = upd; upd();
     g('bSave').onclick = () => { const name = g('bn').value.trim(); if(!name) return toast('Give it a name');
-      put('budget_bills', {...b, name, who:g('bw').value, cat:g('bc').value, amount:num(g('ba').value), freq:g('bf').value, due:g('bd').value || null, note:g('bnote').value, track:g('bt').checked, pot:g('bp').checked}); closeSheet(); toast('Saved ✓'); };
+      put('budget_bills', {...b, name, who:g('bw').value, cat:g('bc').value, amount:num(g('ba').value), freq:g('bf').value, due:g('bd').value || null, note:g('bnote').value, track:g('bt').checked || g('bu').checked, usage:g('bu').checked, pot:g('bp').checked}); closeSheet(); toast('Saved ✓'); };
     const del = g('bDel'); if(del) del.onclick = () => { if(confirm('Delete ' + b.name + '?')){ F.remove('budget_bills', b.id); closeSheet(); toast('Deleted'); } };
   });
 }
@@ -242,21 +252,28 @@ function billSheet(id){
    ACTUALS + POTS
    ===================================================================== */
 function trackInfo(b){
-  const logs = D.actuals.filter(a => a.bill === b.id && a.date.startsWith(actualYear)).sort((x, y) => x.date < y.date ? -1 : 1);
-  const spent = logs.reduce((t, a) => t + num(a.amount), 0), budget = yearly(b), expected = Math.max(1, Math.round(perYear(b.freq)));
-  const projected = logs.length && logs.length < expected ? spent / logs.length * expected : spent;
-  const suggest = projected > budget * 1.005 ? Math.ceil(projected / 50) * 50 : 0;
-  return {logs, spent, budget, expected, suggest, pct: budget ? Math.round(spent / budget * 100) : 0};
+  const share = a => { const ms = monthsOf(a); return ms.length ? ms.filter(m => m.startsWith(actualYear)).length / ms.length : (actYear(a) === actualYear ? 1 : 0); };
+  const logs = D.actuals.filter(a => a.bill === b.id && share(a) > 0).sort((x, y) => (monthsOf(x)[0] || x.date) < (monthsOf(y)[0] || y.date) ? -1 : 1);
+  const spent = logs.reduce((t, a) => t + num(a.amount) * share(a), 0), budget = yearly(b);
+  const covered = new Set(logs.flatMap(a => monthsOf(a)).filter(m => m.startsWith(actualYear))).size;
+  // usage bills (power, gas, water): estimate the whole year from the months paid for so far
+  const projected = b.usage && covered && covered < 12 ? spent / covered * 12 : spent;
+  // "Keep it and be mindful" hides the suggestion for that year, and for the next year until all its bills are in
+  const Y = +actualYear, kept = num(b.keptYear), yearDone = b.usage ? covered >= 12 : new Date().getFullYear() > Y;
+  const hidden = kept && (Y <= kept || (Y === kept + 1 && !yearDone));
+  const suggest = !hidden && projected > budget * 1.005 ? Math.ceil(projected / 50) * 50 : 0;
+  return {logs, spent, budget, covered, projected, suggest, hidden: hidden && projected > budget * 1.005, pct: budget ? Math.round(spent / budget * 100) : 0};
 }
 function renderActuals(){
   const tracked = D.bills.filter(b => b.track), pots = D.bills.filter(b => b.pot);
-  const years = [...new Set([String(new Date().getFullYear()), ...D.actuals.map(a => a.date.slice(0, 4))])].sort().reverse();
+  const years = [...new Set([String(new Date().getFullYear()), ...D.actuals.map(actYear)])].filter(Boolean).sort().reverse();
   const card = b => { const t = trackInfo(b), over = t.spent > t.budget, maxV = Math.max(1, ...t.logs.map(a => num(a.amount)));
-    return `<div class="card track"><div class="row"><span class="grow"><b class="h3">${esc(b.name)}</b><span class="s">${money(t.spent, 1)} of ${money(t.budget)} · ${t.logs.length} of ${t.expected} bill${t.expected > 1 ? 's' : ''}</span></span><span class="pill ${over ? 'warn' : 'good'}">${t.pct}%</span></div>
+    return `<div class="card track"><div class="row"><span class="grow"><b class="h3">${esc(b.name)}</b><span class="s">${money(t.spent, 1)} of ${money(t.budget)}${b.usage ? ` · ${t.covered} of 12 months paid` : ` · ${t.logs.length} bill${t.logs.length === 1 ? '' : 's'}`}${b.usage && t.covered && t.covered < 12 ? ` · heading for about ${money(Math.round(t.projected))}` : ''}</span></span><span class="pill ${over ? 'warn' : 'good'}">${t.pct}%</span></div>
       <div class="bar"><i style="width:${Math.min(100, t.pct)}%" class="${over ? 'over' : ''}"></i></div>
-      ${t.logs.length ? `<div class="bars" aria-label="Each bill">${t.logs.map(a => `<div><i style="height:${Math.round(num(a.amount) / maxV * 56) + 6}px"></i><b>${money(a.amount)}</b><span>${nice(a.date)}</span><button class="x" type="button" data-unlog="${a.id}" aria-label="Remove the ${money(a.amount, 1)} bill">✕</button></div>`).join('')}</div>` : ''}
-      ${t.suggest ? `<div class="sugg"><p><b>Trending over.</b> Suggested: budget ${money(t.suggest)} a year (${money(t.suggest / 26, 1)} a fortnight).</p><div class="row gap"><button class="btn" type="button" data-usesug="${b.id}|${t.suggest}">Use ${money(t.suggest)}</button><button class="btn line" type="button" data-keep="1">Keep it and be mindful</button></div></div>` : ''}
-      <button class="btn soft" type="button" data-log="${b.id}">+ Log a ${esc(b.name.toLowerCase())} bill</button></div>`; };
+      ${t.logs.length ? `<div class="bars" aria-label="Each bill">${t.logs.map(a => `<button type="button" class="barb" data-editlog="${a.id}" aria-label="${money(a.amount, 1)} for ${periodText(a)}. Tap to change"><i style="height:${Math.round(num(a.amount) / maxV * 56) + 6}px"></i><b>${money(a.amount)}</b><span>${periodText(a)}</span></button>`).join('')}</div>` : ''}
+      ${t.suggest ? `<div class="sugg"><p><b>Trending over.</b> Suggested: budget ${money(t.suggest)} a year (${money(t.suggest / 26, 1)} a fortnight).</p><div class="row gap"><button class="btn" type="button" data-usesug="${b.id}|${t.suggest}">Use ${money(t.suggest)}</button><button class="btn line" type="button" data-keep="${b.id}">Keep it and be mindful</button></div></div>` : ''}
+      ${t.hidden ? `<p class="s">You chose to keep ${money(t.budget)} and be mindful. <button class="link" type="button" data-unkeep="${b.id}">Show the suggestion</button></p>` : ''}
+      <button class="btn soft" type="button" data-log="${b.id}">+ Log a ${esc(b.name.toLowerCase())} bill</button>${t.logs.length ? '<span class="s" style="margin-top:6px">Tap a bar to change it.</span>' : ''}</div>`; };
   const potCard = b => { const t = trackInfo(b), people = String(b.people || '').split(',').map(s => s.trim()).filter(Boolean);
     const by = people.map(p => [p, t.logs.filter(a => a.who === p).reduce((s, a) => s + num(a.amount), 0)]);
     const left = t.budget - t.spent;
@@ -264,19 +281,35 @@ function renderActuals(){
       <div class="bar"><i style="width:${Math.min(100, t.pct)}%" class="${t.spent > t.budget ? 'over' : ''}"></i></div>
       ${by.length ? `<p class="s">${by.map(([p, v]) => esc(p) + ' ' + money(v)).join(' · ')}</p>` : ''}
       ${t.pct >= 80 && t.spent <= t.budget ? '<p class="s warnt">Nearly used up for the year.</p>' : ''}</div>`; };
-  return band('blue', 'Actual bills · ' + actualYear, `<p class="sub">Every bill you log goes against its yearly budget, so you can see what’s creeping up.</p>`,
+  return band('blue', 'Actual bills · ' + actualYear, `<p class="sub">Log each bill under the month it’s for (not the date it arrives), and it goes against that year’s budget, so you can see what’s creeping up.</p>`,
       years.length > 1 ? `<label class="sr" for="yr">Year</label><select class="f yr" id="yr">${years.map(y => `<option ${y === actualYear ? 'selected' : ''}>${y}</option>`).join('')}</select>` : '')
     + `<div class="grid">${tracked.map(card).join('') || '<p class="note">No bills tracked yet. Turn tracking on for a bill in Bills.</p>'}</div>
     <h2 class="sec">Spending pots</h2><p class="note">Log each booking and see what’s left for the year.</p><div class="grid">${pots.map(potCard).join('')}</div>`;
 }
-function logSheet(billId){
-  const b = D.bills.find(x => x.id === billId); if(!b) return;
+function logSheet(billId, actualId){
+  const a0 = actualId ? D.actuals.find(x => x.id === actualId) : null, b = D.bills.find(x => x.id === (a0 ? a0.bill : billId)); if(!b) return;
   const people = String(b.people || '').split(',').map(s => s.trim()).filter(Boolean);
-  openSheet(b.pot ? 'Log ' + b.name.toLowerCase() : 'Log a ' + b.name.toLowerCase() + ' bill', `${field('aa', 'Amount ($)', '', 'number')}${field('ad', 'Date', TODAY(), 'date')}
-    ${people.length ? select('aw', 'Who', people[0], people.map(p => [p, p])) : ''}${field('an', 'Note (optional)', '')}<button class="btn wide" type="button" id="aSave">Save</button>`, body => {
-    body.querySelector('#aSave').onclick = () => { const g = k => body.querySelector('#' + k); const amt = num(g('aa').value); if(!amt) return toast('Add the amount');
-      const it = {id:F.uid('a'), bill:b.id, amount:amt, date:g('ad').value || TODAY(), note:g('an').value}; if(g('aw')) it.who = g('aw').value;
-      put('budget_actuals', it); closeSheet(); toast('Logged ✓'); }; });
+  const last = (() => { const d = new Date(); d.setDate(1); if(b.usage) d.setMonth(d.getMonth() - 1); return F.isoDate(d).slice(0,7); })();
+  const picked = new Set(a0 ? monthsOf(a0) : [last]);
+  const thisY = new Date().getFullYear(), years = [...new Set([thisY - 1, thisY, ...[...picked].map(m => +m.slice(0,4))])].sort();
+  const chips = () => years.map(y => `<div class="mrow"><span class="my">${y}</span><div class="mchips">${F.MONTHS.map((n, i) => { const id = y + '-' + String(i + 1).padStart(2,'0');
+      return `<button type="button" class="mchip" data-m="${id}" aria-pressed="${picked.has(id)}" aria-label="${n} ${y}">${n.slice(0,3)}</button>`; }).join('')}</div></div>`).join('');
+  const title = a0 ? 'Edit ' + b.name.toLowerCase() + ' bill' : b.pot ? 'Log ' + b.name.toLowerCase() : 'Log a ' + b.name.toLowerCase() + ' bill';
+  openSheet(title, `${field('aa', 'Amount ($)', a0 ? a0.amount : '', 'number')}
+    <p class="l" id="mlab">${b.usage ? 'Which month’s usage is it for?' : 'Which month is it for?'} <span class="s" style="display:inline;font-weight:500">Tap every month it covers.</span></p>
+    <div id="mpick" role="group" aria-labelledby="mlab">${chips()}</div><p class="s" id="msum"></p>
+    ${field('ad', 'Paid on (optional)', a0 ? a0.date : TODAY(), 'date')}
+    ${people.length ? select('aw', 'Who', a0 && a0.who || people[0], people.map(p => [p, p])) : ''}${field('an', 'Note (optional)', a0 ? a0.note || '' : '')}
+    <div class="row gap"><button class="btn" type="button" id="aSave">Save</button>${a0 ? '<button class="btn line" type="button" id="aDel">Delete</button>' : ''}</div>`, body => {
+    const g = k => body.querySelector('#' + k);
+    const sum = () => { const ms = [...picked].sort(); g('msum').textContent = ms.length ? 'For ' + periodText({months:ms}) + (ms.some(m => m.slice(0,4) !== ms[0].slice(0,4)) ? ' (' + ms[0].slice(0,4) + '–' + ms[ms.length-1].slice(0,4) + ')' : ' ' + ms[0].slice(0,4)) : 'Pick at least one month'; };
+    g('mpick').onclick = e => { const c = e.target.closest('[data-m]'); if(!c) return; const m = c.dataset.m; picked.has(m) ? picked.delete(m) : picked.add(m); c.setAttribute('aria-pressed', picked.has(m)); sum(); };
+    sum();
+    g('aSave').onclick = () => { const amt = num(g('aa').value); if(!amt) return toast('Add the amount'); if(!picked.size) return toast('Pick the month it’s for');
+      const ms = [...picked].sort(), it = {...(a0 || {}), id:a0 ? a0.id : F.uid('a'), bill:b.id, amount:amt, months:ms, month:ms[0], monthTo:ms[ms.length-1], date:g('ad').value || TODAY(), note:g('an').value}; if(g('aw')) it.who = g('aw').value;
+      put('budget_actuals', it); if(actYear(it) !== actualYear){ actualYear = actYear(it); } closeSheet(); toast(a0 ? 'Saved ✓' : 'Logged for ' + periodText(it) + ' ✓'); render(); };
+    const del = g('aDel'); if(del) del.onclick = () => { if(confirm(`Delete the ${money(a0.amount, 1)} bill for ${periodText(a0)}?`)){ F.remove('budget_actuals', a0.id); closeSheet(); toast('Deleted'); } };
+  });
 }
 
 /* =====================================================================
@@ -389,9 +422,12 @@ document.addEventListener('click', e => {
   if(d.btab){ billTab = d.btab; return render(); }
   if(d.bill) return billSheet(d.bill);
   if(d.log) return logSheet(d.log);
-  if(d.unlog){ const a = D.actuals.find(x => x.id === d.unlog); if(a && confirm(`Remove the ${money(a.amount, 1)} bill from ${nice(a.date)}?`)) F.remove('budget_actuals', a.id); return; }
+  if(d.editlog) return logSheet(null, d.editlog);
   if(d.usesug){ const [id, v] = d.usesug.split('|'), b = D.bills.find(x => x.id === id); if(b){ put('budget_bills', {...b, amount:r2(num(v) / perYear(b.freq))}); toast(`${b.name} now ${money(v)} a year ✓`); } return; }
-  if(d.keep){ return toast('Kept. Worth keeping an eye on 💛'); }
+  if(d.keep){ const b = D.bills.find(x => x.id === d.keep); if(b){ put('budget_bills', {...b, keptYear:+actualYear}); toast('Kept 💛 It won’t ask again until next year’s bills are all in'); } return; }
+  if(d.unkeep){ const b = D.bills.find(x => x.id === d.unkeep); if(b){ put('budget_bills', {...b, keptYear:0}); } return; }
+  if(d.hideidea){ const until = new Date(); until.setMonth(until.getMonth() + +d.hideidea); D.meta.settings = {...META(), ideaHideUntil:F.isoDate(until)}; put('budget_meta', {...META(), id:'settings'}); render(); return toast('Hidden until ' + nice(F.isoDate(until)) + ' 👍'); }
+  if(d.showidea){ D.meta.settings = {...META(), ideaHideUntil:''}; put('budget_meta', {...META(), id:'settings'}); return render(); }
   if(d.gadd) return goalMoneySheet(d.gadd, 1);
   if(d.gtake) return goalMoneySheet(d.gtake, -1);
   if(d.gedit) return goalEditSheet(d.gedit);
@@ -417,6 +453,23 @@ document.addEventListener('change', e => {
   if(t.id === 'yr'){ actualYear = t.value; render(); }
 });
 
+/* ---------- One-time update (8 Dec 2026) for budgets already set up ----------
+   Vet appointments: its own Pay day line folds into the Bills transfer, and the bill gets tracking.
+   Actual bills get the month(s) they cover, and the November electricity bill ($167.08) is added. */
+async function updateOnce(){
+  if(await F.getOne('budget_meta', 'update-2')) return;
+  const vet = await F.getOne('budget_lines', 'vet'), bills = await F.getOne('budget_lines', 'bills');
+  if(vet && bills){ await F.patch('budget_lines', 'bills', {N:num(bills.N) + num(vet.N), T:num(bills.T) + num(vet.T)}); await F.remove('budget_lines', 'vet'); }
+  const all = await F.getAll('budget_bills'), byName = n => all.find(b => b.name === n);
+  const v = byName('Vet appointments'); if(v && !v.track) await F.patch('budget_bills', v.id, {track:true});
+  for(const n of ['Electricity','Gas','Water','Water supply fee']){ const b = byName(n); if(b && !b.usage) await F.patch('budget_bills', b.id, {usage:true}); }
+  const seedA = Object.fromEntries(SEED.ACTUALS.map(a => [a.id, a]));
+  for(const a of await F.getAll('budget_actuals')) if(!a.month && seedA[a.id]) await F.patch('budget_actuals', a.id, {month:seedA[a.id].month, monthTo:seedA[a.id].monthTo});
+  const el = byName('Electricity'), nov = SEED.ACTUALS.find(a => a.id === 'a-b09-2026-11');
+  if(el && nov && !(await F.getOne('budget_actuals', nov.id))) await F.put('budget_actuals', {...nov, bill:el.id});
+  await F.put('budget_meta', {id:'update-2', at:Date.now()});
+}
+
 /* ---------- Start ---------- */
 let renderSoon = null;
 const soon = () => { if(editing && document.activeElement && document.activeElement.matches('input.amt')) return liveRefresh(); clearTimeout(renderSoon); renderSoon = setTimeout(render, 30); };
@@ -428,6 +481,7 @@ function start(){
     $('#gate').hidden = true; $('#shell').hidden = false; F.setOwner(u.email); F.loadStyle(u.email).then(render);
     try{ await F.seedOnce('budget-seed-1', [['budget_bills', SEED.BILLS], ['budget_actuals', SEED.ACTUALS], ['budget_lines', SEED.LINES], ['budget_income', SEED.INCOME],
       ['budget_biz', SEED.BIZ], ['budget_goals', SEED.GOALS], ['budget_meta', [SEED.META]]]); }catch(e){ /* tries again next time */ }
+    try{ await updateOnce(); }catch(e){ /* tries again next time */ }
     const L = (c, k, map) => F.listen(c, rows => { D[k] = map ? map(rows) : rows; soon(); }, () => toast('Couldn’t load the budget. Check you’re signed in.'));
     L('budget_bills', 'bills'); L('budget_actuals', 'actuals'); L('budget_lines', 'lines'); L('budget_income', 'income'); L('budget_biz', 'biz');
     L('budget_goals', 'goals'); L('budget_goallog', 'goallog'); L('budget_ticks', 'ticks', rows => Object.fromEntries(rows.map(r => [r.id, r])));
